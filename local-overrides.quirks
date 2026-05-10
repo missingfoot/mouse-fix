@@ -1,0 +1,15 @@
+# Force MX Master 3S (Bluetooth, PID B034) to expose only legacy
+# REL_WHEEL / REL_HWHEEL events. Suppresses the hi-res fragment
+# stream that confuses apps like nomacs which count axis events
+# as ticks instead of aggregating value120 to ±120.
+#
+# Trade-off: smooth/sub-pixel scrolling on this mouse becomes
+# chunky line-by-line. Other input devices unaffected.
+#
+# To revert: sudo rm /etc/libinput/local-overrides.quirks && relogin
+
+[Logitech MX Master 3S (Bluetooth B034)]
+MatchVendor=0x046D
+MatchProduct=0xB034
+MatchUdevType=mouse
+AttrEventCode=-REL_WHEEL_HI_RES;-REL_HWHEEL_HI_RES
