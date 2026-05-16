@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""
+Map the MX Master 3S thumb wheel (horizontal scroll) to system volume keys,
+for the mouse connected via the Logi Bolt USB receiver.
+
+Each detent of the thumb wheel emits one volume keypress, so the desktop's
+own volume-key handling — OSD, configured step, mute behavior — applies.
+"""
+
+import sys
+import time
+
+from evdev import InputDevice, UInput, ecodes, list_devices
+
+VENDOR = 0x046D
+PRODUCT = 0xC548  # Logi Bolt receiver — shared by every device paired to it
+RETRY_SEC = 2
+
+
+def find_thumbwheel():
+    """Return the InputDevice for the Bolt-paired mouse interface, or None."""
+    for path in list_devices():
+        try:
+            dev = InputDevice(path)
+        except OSError:
+            continue
+        if dev.info.vendor != VENDOR or dev.info.product != PRODUCT:
+            dev.close()
+            continue
+        # The Bolt receiver exposes several HID interfaces (keyboard, consumer
+        # control, system control, mouse) all under the same vendor/product.
+        # REL_HWHEEL only exists on the mouse interface.
+        rel_caps = dev.capabilities().get(ecodes.EV_REL, [])
+        if ecodes.REL_HWHEEL in rel_caps:
+            return dev
+        dev.close()
+    return None
+
+
+def emit_key(ui, code):
+    ui.write(ecodes.EV_KEY, code, 1)
+    ui.syn()
+    ui.write(ecodes.EV_KEY, code, 0)
+    ui.syn()
+
+
+def main():
+    try:
+        ui = UInput(
+            events={ecodes.EV_KEY: [ecodes.KEY_VOLUMEUP, ecodes.KEY_VOLUMEDOWN]},
+            name="mouse-fix-thumbwheel-volume-usb",
+        )
+    except Exception as e:
+        print(f"failed to create uinput device: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    while True:
+        dev = find_thumbwheel()
+        if dev is None:
+            print("Bolt-paired MX Master 3S not found, waiting...", flush=True)
+            time.sleep(RETRY_SEC)
+            continue
+
+        print(f"listening on {dev.path} ({dev.name})", flush=True)
+        try:
+            for ev in dev.read_loop():
+                if ev.type == ecodes.EV_REL and ev.code == ecodes.REL_HWHEEL:
+                    # Inverted: roll up (positive HWHEEL) lowers volume,
+                    # roll down raises — matches the user's Windows muscle memory.
+                    code = ecodes.KEY_VOLUMEDOWN if ev.value > 0 else ecodes.KEY_VOLUMEUP
+                    for _ in range(abs(ev.value)):
+                        emit_key(ui, code)
+        except OSError as e:
+            print(f"device disconnected ({e}), waiting...", flush=True)
+            time.sleep(RETRY_SEC)
+        finally:
+            try:
+                dev.close()
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    main()

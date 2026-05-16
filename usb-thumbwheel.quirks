@@ -1,0 +1,17 @@
+# Suppress horizontal scroll (thumb wheel) on the MX Master 3S paired to the
+# Logi Bolt receiver (046d:c548). The thumbwheel-volume-usb daemon reads
+# REL_HWHEEL events directly via evdev and turns them into volume keypresses;
+# this quirk stops libinput from also forwarding the same events to the
+# compositor, so apps don't side-scroll while changing volume.
+#
+# Note: 046d:c548 is the Bolt receiver's own USB ID, not a per-mouse PID.
+# All HID interfaces paired to this Bolt receiver share that PID, but the
+# `MatchUdevType=mouse` line narrows the rule to the mouse interface only.
+#
+# To revert: sudo rm /etc/libinput/usb-thumbwheel.quirks && relogin
+
+[Logitech MX Master 3S (Logi Bolt receiver)]
+MatchVendor=0x046D
+MatchProduct=0xC548
+MatchUdevType=mouse
+AttrEventCode=-REL_HWHEEL;-REL_HWHEEL_HI_RES
