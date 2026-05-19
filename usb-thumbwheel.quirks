@@ -5,13 +5,16 @@
 # compositor, so apps don't side-scroll while changing volume.
 #
 # Note: 046d:c548 is the Bolt receiver's own USB ID, not a per-mouse PID.
-# All HID interfaces paired to this Bolt receiver share that PID, but the
-# `MatchUdevType=mouse` line narrows the rule to the mouse interface only.
+# All HID interfaces paired to this Bolt receiver share that PID. We do NOT
+# narrow with `MatchUdevType=mouse` because the Bolt receiver also routes
+# REL_HWHEEL through its Consumer Control interface (udev type: keyboard),
+# and that interface leaked horizontal scroll to the compositor when the
+# quirk only matched the mouse interface. Stripping the codes on interfaces
+# that don't advertise them is a no-op, so the broader match is safe.
 #
 # To revert: sudo rm /etc/libinput/usb-thumbwheel.quirks && relogin
 
 [Logitech MX Master 3S (Logi Bolt receiver)]
 MatchVendor=0x046D
 MatchProduct=0xC548
-MatchUdevType=mouse
-AttrEventCode=-REL_HWHEEL;-REL_HWHEEL_HI_RES
+AttrEventCode=-EV_REL:REL_HWHEEL;-EV_REL:REL_HWHEEL_HI_RES

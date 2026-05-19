@@ -7,6 +7,7 @@ Each detent of the thumb wheel emits one volume keypress, so the desktop's
 own volume-key handling — OSD, configured step, mute behavior — applies.
 """
 
+import selectors
 import sys
 import time
 
@@ -17,8 +18,17 @@ PRODUCT = 0xC548  # Logi Bolt receiver — shared by every device paired to it
 RETRY_SEC = 2
 
 
-def find_thumbwheel():
-    """Return the InputDevice for the Bolt-paired mouse interface, or None."""
+def find_thumbwheels():
+    """Return every Bolt-paired mouse-interface InputDevice currently present.
+
+    With multiple Bolt receivers attached (e.g. one paired to the MX Master 3S,
+    another to a keyboard), we can't tell from USB IDs alone which one has the
+    mouse — they all report 046D:C548. Each receiver's Mouse interface even
+    advertises REL_HWHEEL capability regardless of what's actually paired.
+    So listen on all of them; only the receiver paired to the real wheel
+    will ever fire REL_HWHEEL events.
+    """
+    devs = []
     for path in list_devices():
         try:
             dev = InputDevice(path)
@@ -27,14 +37,15 @@ def find_thumbwheel():
         if dev.info.vendor != VENDOR or dev.info.product != PRODUCT:
             dev.close()
             continue
-        # The Bolt receiver exposes several HID interfaces (keyboard, consumer
-        # control, system control, mouse) all under the same vendor/product.
-        # REL_HWHEEL only exists on the mouse interface.
+        # The Bolt receiver also exposes Consumer Control / System Control
+        # interfaces under the same VID:PID; Consumer Control advertises
+        # REL_HWHEEL too. Require REL_X/REL_Y to pin to mouse interfaces only.
         rel_caps = dev.capabilities().get(ecodes.EV_REL, [])
-        if ecodes.REL_HWHEEL in rel_caps:
-            return dev
-        dev.close()
-    return None
+        if {ecodes.REL_HWHEEL, ecodes.REL_X, ecodes.REL_Y}.issubset(rel_caps):
+            devs.append(dev)
+        else:
+            dev.close()
+    return devs
 
 
 def emit_key(ui, code):
@@ -55,29 +66,40 @@ def main():
         sys.exit(1)
 
     while True:
-        dev = find_thumbwheel()
-        if dev is None:
+        devs = find_thumbwheels()
+        if not devs:
             print("Bolt-paired MX Master 3S not found, waiting...", flush=True)
             time.sleep(RETRY_SEC)
             continue
 
-        print(f"listening on {dev.path} ({dev.name})", flush=True)
+        for d in devs:
+            print(f"listening on {d.path} ({d.name})", flush=True)
+
+        sel = selectors.DefaultSelector()
+        for d in devs:
+            sel.register(d, selectors.EVENT_READ)
+
         try:
-            for ev in dev.read_loop():
-                if ev.type == ecodes.EV_REL and ev.code == ecodes.REL_HWHEEL:
-                    # Inverted: roll up (positive HWHEEL) lowers volume,
-                    # roll down raises — matches the user's Windows muscle memory.
-                    code = ecodes.KEY_VOLUMEDOWN if ev.value > 0 else ecodes.KEY_VOLUMEUP
-                    for _ in range(abs(ev.value)):
-                        emit_key(ui, code)
+            while True:
+                for key, _ in sel.select():
+                    d = key.fileobj
+                    for ev in d.read():
+                        if ev.type == ecodes.EV_REL and ev.code == ecodes.REL_HWHEEL:
+                            # Inverted: roll up (positive HWHEEL) lowers volume,
+                            # roll down raises — matches the user's Windows muscle memory.
+                            code = ecodes.KEY_VOLUMEDOWN if ev.value > 0 else ecodes.KEY_VOLUMEUP
+                            for _ in range(abs(ev.value)):
+                                emit_key(ui, code)
         except OSError as e:
-            print(f"device disconnected ({e}), waiting...", flush=True)
+            print(f"device disconnected ({e}), rescanning...", flush=True)
             time.sleep(RETRY_SEC)
         finally:
-            try:
-                dev.close()
-            except Exception:
-                pass
+            sel.close()
+            for d in devs:
+                try:
+                    d.close()
+                except Exception:
+                    pass
 
 
 if __name__ == "__main__":
